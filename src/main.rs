@@ -411,6 +411,15 @@ fn stats(prev: &mut Option<(u64, u64)>) -> Option<String> {
     ))
 }
 fn main() -> Result<()> {
+    if std::env::args_os().any(|a| a == "--font-licenses") {
+        println!(
+            "{}\n{}",
+            include_str!("../assets/oswald-OFL.txt"),
+            include_str!("../assets/russoone-OFL.txt")
+        );
+        return Ok(());
+    }
+
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME")?);
     if std::env::var_os("FONTCONFIG_FILE").is_none()
         && Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf").exists()
