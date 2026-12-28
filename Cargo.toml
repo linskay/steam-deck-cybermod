@@ -1,6 +1,6 @@
 [package]
 name="cybermod"
-version="2.0.0-alpha.1"
+version="2.0.0-alpha.5"
 edition="2021"
 
 [dependencies]
@@ -11,6 +11,7 @@ zip={version="6",default-features=false,features=["deflate"]}
 sha2="0.10"
 tempfile="3"
 semver="1"
+wasmi={version="0.46",default-features=false,features=["std"]}
 [profile.dev]
 debug=0
 [profile.release]

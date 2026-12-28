@@ -1,5 +1,7 @@
+mod extensions;
 mod packages;
 mod pad;
+mod system;
 mod ui;
 use anyhow::{Context, Result};
 use packages::*;
@@ -16,6 +18,31 @@ use std::{
 };
 use ui::App;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+enum Theme {
+    Cyberpunk,
+    Stalker,
+    Forest,
+    Umbrella,
+}
+impl Theme {
+    const ALL: [Self; 4] = [Self::Cyberpunk, Self::Stalker, Self::Forest, Self::Umbrella];
+    fn id(self) -> &'static str {
+        match self {
+            Self::Cyberpunk => "cyberpunk",
+            Self::Stalker => "stalker",
+            Self::Forest => "forest",
+            Self::Umbrella => "umbrella",
+        }
+    }
+    fn from_config(v: &Value) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|t| v["activeTheme"] == t.id())
+            .unwrap_or(Self::Cyberpunk)
+    }
+}
 #[derive(Clone)]
 enum Job {
     Online,
@@ -23,57 +50,51 @@ enum Job {
     Zip(PathBuf),
     Remove(Package),
     Restore(Package),
-    Theme(bool),
+    Theme(Theme),
     Update,
+    Apply,
+    Setup,
+    Restart,
+    Run(Package),
     Open(&'static str),
     Folder,
+}
+fn installed(decky: bool) -> String {
+    if decky {
+        system::changed("Установлено. Запустите Decky Loader.".into())
+    } else {
+        "Пакет сохранён. Код не запускался.".into()
+    }
 }
 impl Job {
     fn execute(self, home: &Path) -> Result<String> {
         match self {
-            Self::Install(v) => install(home, Some(&v), None),
-            Self::Zip(p) => install(home, None, Some(&p)),
-            Self::Restore(p) => restore(home, &p),
+            Self::Install(v) => install(home, Some(&v), None).map(installed),
+            Self::Zip(p) => install(home, None, Some(&p)).map(installed),
+            Self::Restore(p) => {
+                let msg = restore(home, &p)?;
+                Ok(if p.decky { system::changed(msg) } else { msg })
+            }
+            Self::Setup => system::setup(),
+            Self::Restart => system::restart(),
+            Self::Run(p) => extensions::run(&p),
+            Self::Update => system::update(false),
+            Self::Apply => system::update(true),
             Self::Remove(p) => {
                 let path = backup(home, &p)?;
-                Ok(format!("Перемещено в {}", path.display()))
+                let msg = format!("Перемещено в {}", path.display());
+                Ok(if p.decky { system::changed(msg) } else { msg })
             }
-            Self::Theme(zone) => {
-                save(
-                    home,
-                    "config.json",
-                    &json!({"activeTheme":if zone{"stalker"}else{"cyberpunk"}}),
-                )?;
+            Self::Theme(theme) => {
+                save(home, "config.json", &json!({"activeTheme":theme.id()}))?;
                 Ok("Тема сохранена".into())
             }
-            Self::Online | Self::Update => {
+            Self::Online => {
                 let tmp = tempfile::NamedTempFile::new()?;
-                let online = matches!(self, Self::Online);
-                fetch(
-                    if online {
-                        STORE
-                    } else {
-                        "https://api.github.com/repos/linskay/steam-deck-cybermod/releases/latest"
-                    },
-                    tmp.path(),
-                    4000000,
-                )?;
-                let data = read(tmp.path())?;
-                if online {
-                    let items = catalog(data)?;
-                    save(home, "store.json", &Value::Array(items))?;
-                    Ok("Магазин обновлён".into())
-                } else {
-                    let tag = field(&data, "tag_name")?;
-                    let latest = semver::Version::parse(tag.trim_start_matches('v'))?;
-                    Ok(
-                        if latest > semver::Version::parse(env!("CARGO_PKG_VERSION"))? {
-                            format!("Доступна версия {latest}. Откройте релизы.")
-                        } else {
-                            format!("Обновлений нет. Последний релиз {tag}")
-                        },
-                    )
-                }
+                fetch(STORE, tmp.path(), 4000000)?;
+                let items = catalog(read(tmp.path())?)?;
+                save(home, "store.json", &Value::Array(items))?;
+                Ok("Магазин обновлён".into())
             }
             Self::Open(url) => open(url.as_ref()),
             Self::Folder => {
@@ -108,7 +129,7 @@ struct State {
     tab: usize,
     index: [usize; 5],
     rows: Vec<Row>,
-    zone: bool,
+    theme: Theme,
     busy: bool,
     confirm: bool,
     status: String,
@@ -117,10 +138,13 @@ struct State {
 impl State {
     fn reload(&mut self) -> Result<()> {
         self.rows.clear();
-        self.zone = read(&config(&self.home).join("config.json")).unwrap_or_default()
-            ["activeTheme"]
-            == "stalker";
-        let installed = scan(&self.home)?;
+        self.theme =
+            Theme::from_config(&read(&config(&self.home).join("config.json")).unwrap_or_default());
+        let installed = if self.tab <= 2 {
+            scan(&self.home)?
+        } else {
+            vec![]
+        };
         match self.tab {
             0 | 1 => {
                 let data = if self.tab == 0 {
@@ -160,6 +184,9 @@ impl State {
             }
             2 => {
                 for p in installed {
+                    if extensions::supported(&p) {
+                        self.rows.push(Row(format!("Запуск • {}",p.name),p.version.clone(),"WebAssembly • модуль получает объём доступной памяти в МиБ. Без доступа к сети и файлам.".into(),"Запустить".into(),Job::Run(p.clone())))
+                    }
                     self.rows.push(Row(
                         p.name.clone(),
                         p.version.clone(),
@@ -168,7 +195,7 @@ impl State {
                             if p.decky {
                                 "Decky Loader"
                             } else {
-                                "CyberMod • сохранён без запуска"
+                                "CyberMod • локальный пакет"
                             },
                             p.path.display()
                         ),
@@ -214,12 +241,31 @@ impl State {
             }
             _ => {
                 for (name, z, desc) in [
-                    ("Cyberpunk", false, "Night City • неоновый жёлтый и голубой"),
-                    ("S.T.A.L.K.E.R.", true, "ПДА • зелёный и янтарный"),
+                    (
+                        "Cyberpunk",
+                        Theme::Cyberpunk,
+                        "Найт-Сити • Джонни Сильверхенд и неоновый город",
+                    ),
+                    ("S.T.A.L.K.E.R.", Theme::Stalker, "ПДА • зелёный и янтарный"),
+                    (
+                        "The Last of Us",
+                        Theme::Forest,
+                        "Элли с гитарой • туманный лес и мягкое утреннее освещение",
+                    ),
+                    (
+                        "Umbrella",
+                        Theme::Umbrella,
+                        "Подземный комплекс • графитовые панели и красная подсветка",
+                    ),
                 ] {
                     self.rows.push(Row(
                         name.into(),
-                        if self.zone == z { "Активна" } else { "" }.into(),
+                        if self.theme == z {
+                            "Активна"
+                        } else {
+                            ""
+                        }
+                        .into(),
                         desc.into(),
                         "Применить тему".into(),
                         Job::Theme(z),
@@ -239,7 +285,16 @@ impl State {
                     "Открыть GitHub".into(),
                     Job::Open(RELEASES),
                 ));
-                self.rows.push(Row("Decky Loader".into(),if self.home.join("homebrew/plugins").is_dir(){"Есть папка"}else{"Нет папки"}.into(),"Установка и инструкции доступны на сайте Decky Loader. После смены плагинов перезапустите Loader.".into(),"Открыть сайт".into(),Job::Open("https://decky.xyz/")));
+                self.rows.push(Row("Установить обновление".into(),"GitHub".into(),"Заменить программу свежим стабильным релизом после проверки SHA-256. Текущая версия останется рядом в файле .previous.".into(),"Обновить".into(),Job::Apply));
+                self.rows.push(Row("Установка Decky".into(),"Desktop".into(),"Запустить официальный установщик SteamDeckHomebrew в Konsole. Нужны jq и пароль sudo.".into(),"Установить Decky Loader".into(),Job::Setup));
+                self.rows.push(Row("Перезапуск Decky".into(),if system::active(){"Активен"}else{"Неактивен"}.into(),"Перезапустить plugin_loader.service через systemd. Могут потребоваться права администратора.".into(),"Перезапустить".into(),Job::Restart));
+                self.rows.push(Row(
+                    "Сайт Decky".into(),
+                    "Decky".into(),
+                    "Официальный сайт и справка".into(),
+                    "Открыть сайт".into(),
+                    Job::Open("https://decky.xyz/"),
+                ));
             }
         }
         Ok(())
@@ -266,7 +321,7 @@ impl State {
         };
         app.set_tab(self.tab as i32);
         app.set_selected((i % 6) as i32);
-        app.set_zone(self.zone);
+        app.set_theme(self.theme as i32);
         app.set_names(model(|r| &r.0));
         app.set_versions(model(|r| &r.1));
         app.set_page(
@@ -283,7 +338,11 @@ impl State {
         app.set_confirm(self.confirm);
         if let Some(r) = self.rows.get(i) {
             app.set_heading(r.0.as_str().into());
-            app.set_info(if self.confirm{match r.4{Job::Restore(_)=>"Восстановить эту версию из копии?",Job::Remove(_)=>"Переместить пакет в резервную папку?\n\nB — отмена",_=>"Плагины Decky могут выполнять код с повышенными правами. Доверяете источнику?\n\nB — отмена"}.into()}else{r.2.as_str().into()});
+            app.set_info(if self.confirm{match r.4{
+ Job::Setup=>"Официальный скрипт Decky будет выполняться с sudo и изменит системную службу. Продолжить?",
+ Job::Restart=>"Перезапустить службу и все её плагины?",
+ Job::Apply=>"Скачать и заменить исполняемый файл CyberMod? Для запуска новой версии потребуется перезапуск.",
+ Job::Restore(_)=>"Восстановить эту версию из копии?",Job::Remove(_)=>"Переместить пакет в резервную папку?\n\nB — отмена",_=>"Плагины Decky могут выполнять код с повышенными правами. Доверяете источнику?\n\nB — отмена"}.into()}else{r.2.as_str().into()});
             app.set_action(if self.confirm {
                 "Подтвердить".into()
             } else {
@@ -315,7 +374,13 @@ impl State {
                 if !prev
                     && matches!(
                         job,
-                        Job::Install(_) | Job::Zip(_) | Job::Remove(_) | Job::Restore(_)
+                        Job::Setup
+                            | Job::Restart
+                            | Job::Apply
+                            | Job::Install(_)
+                            | Job::Zip(_)
+                            | Job::Remove(_)
+                            | Job::Restore(_)
                     )
                 {
                     self.confirm = true;
@@ -326,7 +391,9 @@ impl State {
                 let tx = self.tx.clone();
                 let home = self.home.clone();
                 std::thread::spawn(move || {
-                    let _ = tx.send(job.execute(&home));
+                    let result = std::panic::catch_unwind(|| job.execute(&home))
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Ошибка фоновой операции")));
+                    let _ = tx.send(result);
                 });
             }
             _ => {
@@ -383,6 +450,16 @@ fn stats(prev: &mut Option<(u64, u64)>) -> Option<String> {
     ))
 }
 fn main() -> Result<()> {
+    if std::env::args_os().any(|a| a == "--font-licenses") {
+        println!("Cyberpunk RUS BY LYAJKA • https://disk.yandex.ru/d/yfLoscrXYRDYTQ\nAmaz S.T.A.L.K.E.R. v.3.0 • Amazingmax • https://fontomania.ru/2903-amaz-stalker.html\nOFL below covers Oswald and Neon Relay (derived from Russo One) only.");
+        println!(
+            "{}\n{}",
+            include_str!("../assets/oswald-OFL.txt"),
+            include_str!("../assets/russoone-OFL.txt")
+        );
+        return Ok(());
+    }
+
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME")?);
     if std::env::var_os("FONTCONFIG_FILE").is_none()
         && Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf").exists()
@@ -394,6 +471,13 @@ fn main() -> Result<()> {
         file.persist(&path)?;
         std::env::set_var("FONTCONFIG_FILE", path);
     }
+    fs::create_dir_all(config(&home))?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(config(&home).join("instance.lock"))?;
+    lock.try_lock().context("CyberMod уже открыт")?;
     let app = App::new()?;
     let (tx, rx) = mpsc::channel();
     let mut state = State {
@@ -401,7 +485,7 @@ fn main() -> Result<()> {
         tab: 0,
         index: [0; 5],
         rows: vec![],
-        zone: false,
+        theme: Theme::Cyberpunk,
         busy: false,
         confirm: false,
         status: String::new(),
@@ -420,16 +504,45 @@ fn main() -> Result<()> {
     let weak = app.as_weak();
     let timer = slint::Timer::default();
     let mut prev = None;
+    app.set_sensors(system::sensors(Path::new("/sys/class")).into());
     app.set_stats(stats(&mut prev).unwrap_or_default().into());
     let mut tick = 0;
+    let mut last = std::time::SystemTime::now();
+    let mut metrics = if std::env::args_os().any(|a| a == "--metrics") {
+        Some(system::Metrics::new(&shared.borrow().home)?)
+    } else {
+        None
+    };
     timer.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(250),
         move || {
             let app = weak.unwrap();
+            if last.elapsed().unwrap_or_default() > Duration::from_secs(5) {
+                prev = None;
+                let mut state = shared.borrow_mut();
+                if state.confirm {
+                    state.status = "Подтверждение сброшено после паузы".into();
+                }
+                state.confirm = false;
+                if !state.busy {
+                    state.refresh();
+                }
+                state.draw(&app);
+                tick = 11;
+            }
+            last = std::time::SystemTime::now();
             tick += 1;
             if tick == 12 {
                 tick = 0;
+                let sensors = system::sensors(Path::new("/sys/class"));
+                if let Some(log) = metrics.as_mut() {
+                    if let Err(err) = log.record(&sensors) {
+                        eprintln!("metrics: {err}");
+                        metrics = None;
+                    }
+                }
+                app.set_sensors(sensors.into());
                 app.set_stats(stats(&mut prev).unwrap_or_default().into());
             }
             if let Ok(result) = rx.try_recv() {
@@ -459,20 +572,19 @@ mod tests {
             tab: 4,
             index: [0; 5],
             rows: vec![],
-            zone: false,
+            theme: Theme::Cyberpunk,
             busy: false,
             confirm: false,
             status: String::new(),
             tx: mpsc::channel().0,
         };
         s.reload()?;
-        assert!(!s.zone);
-        Job::Theme(true).execute(home)?;
-        s.reload()?;
-        assert!(s.zone);
-        Job::Theme(false).execute(home)?;
-        s.reload()?;
-        assert!(!s.zone);
+        assert_eq!(s.theme, Theme::Cyberpunk);
+        for t in Theme::ALL {
+            Job::Theme(t).execute(home)?;
+            s.reload()?;
+            assert_eq!(s.theme, t);
+        }
         s.input(10);
         s.input(2);
         s.input(5);
