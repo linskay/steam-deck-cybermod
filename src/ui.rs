@@ -1,11 +1,14 @@
 slint::slint! {
 import "assets/oswald.ttf";
-import "assets/russoone.ttf";
+import "assets/Cyberpunk_RUS_BY_LYAJKA.ttf";
+import "assets/AmazS.T.A.L.K.E.R.v.3.0.ttf";
+import "assets/neon.ttf";
 export component App inherits Window {
  title: "CyberMod";
  preferred-width: 1280px; preferred-height: 800px;
  min-width: 900px; min-height: 600px;
  in property <bool> zone;
+ property <string> wordmark:zone ? "AmazS.T.A.L.K.E.R.v.3.0" : "Cyberpunk";
  in property <int> tab;
  in property <int> selected;
  in property <[string]> names;
@@ -21,7 +24,7 @@ export component App inherits Window {
  in property <bool> confirm;
  in property <bool> busy;
  callback input(int);
- property <string> display: zone ? "Oswald" : "Russo One";
+ property <string> display: zone ? "Oswald" : "Neon Relay";
  property <color> accent: zone ? #f5bf69 : #fcee14;
  property <color> cold: zone ? #c6d9a8 : #55f4ff;
  property <color> muted: zone ? #d1c9af : #bbcad9;
@@ -59,9 +62,12 @@ export component App inherits Window {
  }
  Text { x:margin; y:root.height * 0.033; text:zone ? "ПДА   /   ЗОНА ОТЧУЖДЕНИЯ" : "NIGHT CITY    /    SYSTEM OS";
    font-family:display;font-size:root.zone ? 16px : 13px;letter-spacing:2px;color:cold; }
- Text { x:margin - 2px; y:root.height * (zone ? 0.054 : 0.062); text:"CYBER";font-family:display;
-   letter-spacing:zone ? 2px : -1px;font-size:root.height * 0.081;color:accent;
-   Text {x:parent.width + 2px;text:"MOD";font-family:display;letter-spacing:parent.letter-spacing;font-size:parent.font-size;color:#fff9e9;}
+ for layer in 2: Text {
+   x:margin + (layer == 0 ? 2px : 0px);
+   y:root.height * (zone ? 0.055 : 0.058) + (layer == 0 ? 3px : 0px);
+   width:root.width * 0.62;text:zone ? "C.Y.B.E.R.M.O.D." : "CYBERMOD";font-family:wordmark;
+   font-size:min(root.height * (zone ? 0.103 : 0.092),root.width * 0.076);letter-spacing:zone ? 4px : -0.15 * self.font-size;
+   color:layer == 0 ? (zone ? #191912 : #00ceef) : (zone ? #e9dfbd : #fff013);
  }
  Rectangle { x:root.width - margin - self.width; y:root.height * 0.041;
    width:max(meter.width,extra.width) + 32px; height:root.sensors=="" ? 34px : 55px; background:panel;
@@ -113,6 +119,6 @@ export component App inherits Window {
  Text{x:detail;y:root.height * 0.831;width:root.width - self.x - margin;height:root.height * 0.075;wrap:word-wrap;overflow:elide;text:status;color:confirm ? #ff967e : cold;font-size:15px;}
  Rectangle{x:margin;y:root.height * 0.91;width:root.width - 2 * margin;height:1px;background:line;}
  Text{x:margin;y:root.height * 0.939;text:"↑ ↓   Выбор      ← →   Разделы      A   Открыть      B   Назад      R   Обновить";font-size:root.width < 1020px ? 13px : 15px;color:muted;}
- Text{x:root.width - margin - self.width;y:root.height * 0.935;text:zone ? "S.T.A.L.K.E.R." : "CYBERPUNK";color:accent;font-family:display;letter-spacing:2px;font-size:17px;}
+ Text{x:root.width - margin - self.width;y:root.height * 0.928;text:zone ? "S.T.A.L.K.E.R." : "CYBERPUNK";color:accent;font-family:wordmark;letter-spacing:zone ? 2px : -2px;font-size:zone ? 31px : 25px;}
 }
 }

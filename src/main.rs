@@ -412,6 +412,7 @@ fn stats(prev: &mut Option<(u64, u64)>) -> Option<String> {
 }
 fn main() -> Result<()> {
     if std::env::args_os().any(|a| a == "--font-licenses") {
+        println!("Cyberpunk RUS BY LYAJKA • https://disk.yandex.ru/d/yfLoscrXYRDYTQ\nAmaz S.T.A.L.K.E.R. v.3.0 • Amazingmax • https://fontomania.ru/2903-amaz-stalker.html\nOFL below covers Oswald and Neon Relay (derived from Russo One) only.");
         println!(
             "{}\n{}",
             include_str!("../assets/oswald-OFL.txt"),
