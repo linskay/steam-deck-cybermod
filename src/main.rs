@@ -18,6 +18,31 @@ use std::{
 };
 use ui::App;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+enum Theme {
+    Cyberpunk,
+    Stalker,
+    Forest,
+    Umbrella,
+}
+impl Theme {
+    const ALL: [Self; 4] = [Self::Cyberpunk, Self::Stalker, Self::Forest, Self::Umbrella];
+    fn id(self) -> &'static str {
+        match self {
+            Self::Cyberpunk => "cyberpunk",
+            Self::Stalker => "stalker",
+            Self::Forest => "forest",
+            Self::Umbrella => "umbrella",
+        }
+    }
+    fn from_config(v: &Value) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|t| v["activeTheme"] == t.id())
+            .unwrap_or(Self::Cyberpunk)
+    }
+}
 #[derive(Clone)]
 enum Job {
     Online,
@@ -25,7 +50,7 @@ enum Job {
     Zip(PathBuf),
     Remove(Package),
     Restore(Package),
-    Theme(bool),
+    Theme(Theme),
     Update,
     Apply,
     Setup,
@@ -60,12 +85,8 @@ impl Job {
                 let msg = format!("Перемещено в {}", path.display());
                 Ok(if p.decky { system::changed(msg) } else { msg })
             }
-            Self::Theme(zone) => {
-                save(
-                    home,
-                    "config.json",
-                    &json!({"activeTheme":if zone{"stalker"}else{"cyberpunk"}}),
-                )?;
+            Self::Theme(theme) => {
+                save(home, "config.json", &json!({"activeTheme":theme.id()}))?;
                 Ok("Тема сохранена".into())
             }
             Self::Online => {
@@ -108,7 +129,7 @@ struct State {
     tab: usize,
     index: [usize; 5],
     rows: Vec<Row>,
-    zone: bool,
+    theme: Theme,
     busy: bool,
     confirm: bool,
     status: String,
@@ -117,9 +138,8 @@ struct State {
 impl State {
     fn reload(&mut self) -> Result<()> {
         self.rows.clear();
-        self.zone = read(&config(&self.home).join("config.json")).unwrap_or_default()
-            ["activeTheme"]
-            == "stalker";
+        self.theme =
+            Theme::from_config(&read(&config(&self.home).join("config.json")).unwrap_or_default());
         let installed = if self.tab <= 2 {
             scan(&self.home)?
         } else {
@@ -221,12 +241,31 @@ impl State {
             }
             _ => {
                 for (name, z, desc) in [
-                    ("Cyberpunk", false, "Night City • неоновый жёлтый и голубой"),
-                    ("S.T.A.L.K.E.R.", true, "ПДА • зелёный и янтарный"),
+                    (
+                        "Cyberpunk",
+                        Theme::Cyberpunk,
+                        "Найт-Сити • Джонни Сильверхенд и неоновый город",
+                    ),
+                    ("S.T.A.L.K.E.R.", Theme::Stalker, "ПДА • зелёный и янтарный"),
+                    (
+                        "The Last of Us",
+                        Theme::Forest,
+                        "Элли с гитарой • туманный лес и мягкое утреннее освещение",
+                    ),
+                    (
+                        "Umbrella",
+                        Theme::Umbrella,
+                        "Подземный комплекс • графитовые панели и красная подсветка",
+                    ),
                 ] {
                     self.rows.push(Row(
                         name.into(),
-                        if self.zone == z { "Активна" } else { "" }.into(),
+                        if self.theme == z {
+                            "Активна"
+                        } else {
+                            ""
+                        }
+                        .into(),
                         desc.into(),
                         "Применить тему".into(),
                         Job::Theme(z),
@@ -282,7 +321,7 @@ impl State {
         };
         app.set_tab(self.tab as i32);
         app.set_selected((i % 6) as i32);
-        app.set_zone(self.zone);
+        app.set_theme(self.theme as i32);
         app.set_names(model(|r| &r.0));
         app.set_versions(model(|r| &r.1));
         app.set_page(
@@ -446,7 +485,7 @@ fn main() -> Result<()> {
         tab: 0,
         index: [0; 5],
         rows: vec![],
-        zone: false,
+        theme: Theme::Cyberpunk,
         busy: false,
         confirm: false,
         status: String::new(),
@@ -533,20 +572,19 @@ mod tests {
             tab: 4,
             index: [0; 5],
             rows: vec![],
-            zone: false,
+            theme: Theme::Cyberpunk,
             busy: false,
             confirm: false,
             status: String::new(),
             tx: mpsc::channel().0,
         };
         s.reload()?;
-        assert!(!s.zone);
-        Job::Theme(true).execute(home)?;
-        s.reload()?;
-        assert!(s.zone);
-        Job::Theme(false).execute(home)?;
-        s.reload()?;
-        assert!(!s.zone);
+        assert_eq!(s.theme, Theme::Cyberpunk);
+        for t in Theme::ALL {
+            Job::Theme(t).execute(home)?;
+            s.reload()?;
+            assert_eq!(s.theme, t);
+        }
         s.input(10);
         s.input(2);
         s.input(5);
