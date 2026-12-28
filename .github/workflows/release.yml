@@ -15,4 +15,4 @@ jobs:
       - name: Prepare draft
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "target/cybermod-$GITHUB_REF_NAME-steamdeck.tar.gz" --draft --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" "target/cybermod-$GITHUB_REF_NAME-steamdeck.tar.gz" target/release/cybermod --draft --verify-tag --generate-notes

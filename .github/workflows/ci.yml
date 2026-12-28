@@ -18,3 +18,8 @@ jobs:
           name: cybermod-steamdeck
           path: target/*-steamdeck.tar.gz
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: target/release/cybermod
+          archive: false
+          if-no-files-found: error
