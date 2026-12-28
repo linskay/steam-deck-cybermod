@@ -49,14 +49,22 @@ pub fn listen(app: Weak<App>) {
                                 }
                             }
                             if let Some(k) = k {
-                                let _ = app.upgrade_in_event_loop(move |a| a.invoke_input(k));
+                                let _ = app.upgrade_in_event_loop(move |a| {
+                                    if a.get_focused() {
+                                        a.invoke_input(k)
+                                    }
+                                });
                             }
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                             if let Some((_, k, next)) = &mut held {
                                 if *next <= Instant::now() {
                                     let k = *k;
-                                    let _ = app.upgrade_in_event_loop(move |a| a.invoke_input(k));
+                                    let _ = app.upgrade_in_event_loop(move |a| {
+                                        if a.get_focused() {
+                                            a.invoke_input(k)
+                                        }
+                                    });
                                     *next = Instant::now() + Duration::from_millis(140);
                                 }
                             }

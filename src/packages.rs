@@ -81,6 +81,10 @@ pub fn inspect(path: &Path) -> Result<Package> {
     } else {
         "cybermod.plugin.json"
     }))?;
+    ensure!(
+        !decky || !path.join("cybermod.plugin.json").exists(),
+        "Два манифеста в пакете"
+    );
     let name = field(&v, if decky { "name" } else { "id" })?;
     ensure!(valid(name), "Недопустимое имя");
     let meta = if decky {
@@ -132,7 +136,12 @@ fn unpack(file: File, dir: &Path) -> Result<Package> {
         }
         ensure!(f.size() <= left, "Превышен лимит распаковки");
         fs::create_dir_all(path.parent().unwrap())?;
+        let executable = f.unix_mode().is_some_and(|mode| mode & 0o111 != 0);
         let mut out = File::create_new(path)?;
+        if executable {
+            use std::os::unix::fs::PermissionsExt;
+            out.set_permissions(fs::Permissions::from_mode(0o755))?;
+        }
         let n = copy(&mut f.take(left + 1), &mut out)?;
         left = left.checked_sub(n).context("Превышен лимит распаковки")?;
     }
@@ -161,7 +170,7 @@ pub fn backup(home: &Path, p: &Package) -> Result<PathBuf> {
     fs::rename(&p.path, &slot)?;
     Ok(slot)
 }
-pub fn install(home: &Path, source: Option<&Value>, local: Option<&Path>) -> Result<String> {
+pub fn install(home: &Path, source: Option<&Value>, local: Option<&Path>) -> Result<bool> {
     let tmp = tempfile::tempdir()?;
     let zip = tmp.path().join("package.zip");
     let limit = 64 * 1024 * 1024;
@@ -193,7 +202,10 @@ pub fn install(home: &Path, source: Option<&Value>, local: Option<&Path>) -> Res
     }
     let work = tmp.path().join("unpacked");
     fs::create_dir(&work)?;
-    let pkg = unpack(File::open(zip)?, &work)?;
+    let pkg = unpack(File::open(zip)?, &work).context("Не удалось распаковать ZIP")?;
+    if crate::extensions::supported(&pkg) {
+        crate::extensions::validate(&pkg)?;
+    }
     if let Some(v) = source {
         ensure!(
             pkg.decky && field(v, "name")? == pkg.name,
@@ -205,6 +217,7 @@ pub fn install(home: &Path, source: Option<&Value>, local: Option<&Path>) -> Res
     if pkg.decky && !plugins.is_dir() {
         bail!("Сначала установите Decky Loader")
     }
+    ensure!(!root.is_symlink(), "Недопустимый путь установки");
     fs::create_dir_all(&plugins)?;
     ensure!(
         !plugins.is_symlink() && !root.is_symlink(),
@@ -235,12 +248,7 @@ pub fn install(home: &Path, source: Option<&Value>, local: Option<&Path>) -> Res
         }
         return Err(e.into());
     }
-    Ok(if pkg.decky {
-        "Установлено. Перезапустите Decky Loader."
-    } else {
-        "Пакет сохранён. Код не запускался."
-    }
-    .into())
+    Ok(pkg.decky)
 }
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     fs::create_dir(to)?;

@@ -14,6 +14,8 @@ export component App inherits Window {
  in property <string> status;
  in property <string> action;
  in property <string> stats;
+ in property <string> sensors;
+ out property <bool> focused: keys.has-focus;
  in property <bool> confirm;
  in property <bool> busy;
  callback input(int);
@@ -44,8 +46,9 @@ export component App inherits Window {
  Rectangle {y:0px;height:4px;background:accent;}
  Text {x:margin;y:root.height * 0.032; text:"CYBER";font-size:32px;font-weight:900;color:accent;
  Text {x:parent.width;text:"MOD";font-size:32px;font-weight:900;color:#f2f6f7;}}
- Text {x:margin + 240px; y:root.height * 0.05; text:zone ? "ПДА   /   ЗОНА" : "NC   /   NIGHT CITY";color:cold;font-size:14px;letter-spacing:2px;}
- Text {x:root.width - margin - self.width;y:root.height * 0.05;text:stats;font-size:15px;color:muted;}
+ Text {x:margin + 240px; y:root.height * 0.05; visible:root.width>1040px;text:zone ? "ПДА   /   ЗОНА" : "NC   /   NIGHT CITY";color:cold;font-size:14px;letter-spacing:2px;}
+ Text {x:root.width - margin - self.width;y:root.height * 0.026;text:stats;font-size:15px;color:muted;}
+ Text{x:root.width - margin - self.width;y:root.height * 0.066;text:sensors;color:cold;font-size:13px;}
  for label[i] in ["Подборка","Магазин Decky","Установлено","Архивы ZIP","Настройки"]: Rectangle {
  x:margin + i * self.width;y:root.height * 0.117; width:(root.width - 2 * margin) / 5;height:root.height * 0.06;
  background: i==root.tab ? root.accent : hit.has-hover ? root.line : root.panel;

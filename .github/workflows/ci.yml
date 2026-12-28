@@ -8,12 +8,12 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: rustup default stable && rustup component add rustfmt
       - run: cargo fmt --check
       - run: cargo test --locked
       - run: ./scripts/package.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cybermod-steamdeck
           path: target/*-steamdeck.tar.gz
