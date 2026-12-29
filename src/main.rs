@@ -126,6 +126,7 @@ fn save(home: &Path, key: &str, v: &Value) -> Result<()> {
 struct Row(String, String, String, String, Job);
 struct State {
     home: PathBuf,
+    menu: Option<usize>,
     tab: usize,
     index: [usize; 5],
     rows: Vec<Row>,
@@ -319,6 +320,7 @@ impl State {
             ))
             .into()
         };
+        app.set_menu(self.menu.map_or(-1, |i| i as i32));
         app.set_tab(self.tab as i32);
         app.set_selected((i % 6) as i32);
         app.set_theme(self.theme as i32);
@@ -358,6 +360,26 @@ impl State {
         if self.busy {
             return;
         }
+        if let Some(pos) = self.menu {
+            match key {
+                1 | 3 => self.menu = Some((pos + 5) % 6),
+                2 | 4 => self.menu = Some((pos + 1) % 6),
+                5 if pos == 5 => {
+                    let _ = slint::quit_event_loop();
+                }
+                15 => {
+                    let _ = slint::quit_event_loop();
+                }
+                5 | 10..=14 => {
+                    self.tab = if key == 5 { pos } else { (key - 10) as usize };
+                    self.menu = None;
+                    self.status.clear();
+                    self.refresh();
+                }
+                _ => {}
+            }
+            return;
+        }
         let prev = std::mem::take(&mut self.confirm);
         self.status.clear();
         let i = &mut self.index[self.tab];
@@ -369,6 +391,7 @@ impl State {
             9 => *i = (*i + 6).min(max),
             20..=25 => *i = (*i / 6 * 6 + key as usize - 20).min(max),
             6 if prev => (),
+            6 => self.menu = Some(self.tab),
             5 if !self.rows.is_empty() => {
                 let job = self.rows[*i].4.clone();
                 if !prev
@@ -451,6 +474,8 @@ fn stats(prev: &mut Option<(u64, u64)>) -> Option<String> {
 }
 fn main() -> Result<()> {
     if std::env::args_os().any(|a| a == "--font-licenses") {
+        println!("{}", include_str!("../assets/FontGet.txt"));
+        println!("Umbrella lettering • Resident Evil 7 (RUS BY LYAJKA) • Peter Jonca / Capcom • https://fonts-online.ru/fonts/resident-evil-7rus-lyajka");
         println!("Cyberpunk RUS BY LYAJKA • https://disk.yandex.ru/d/yfLoscrXYRDYTQ\nAmaz S.T.A.L.K.E.R. v.3.0 • Amazingmax • https://fontomania.ru/2903-amaz-stalker.html\nOFL below covers Oswald and Neon Relay (derived from Russo One) only.");
         println!(
             "{}\n{}",
@@ -482,6 +507,7 @@ fn main() -> Result<()> {
     let (tx, rx) = mpsc::channel();
     let mut state = State {
         home,
+        menu: Some(0),
         tab: 0,
         index: [0; 5],
         rows: vec![],
@@ -569,6 +595,7 @@ mod tests {
         save(home, "config.json", &json!({"activeTheme":"legacy"}))?;
         let mut s = State {
             home: home.into(),
+            menu: Some(0),
             tab: 4,
             index: [0; 5],
             rows: vec![],
@@ -585,12 +612,19 @@ mod tests {
             s.reload()?;
             assert_eq!(s.theme, t);
         }
+        s.input(1);
+        assert_eq!(s.menu, Some(5));
+        s.input(2);
+        s.input(5);
+        assert_eq!(s.menu, None);
+        s.input(6);
+        assert_eq!(s.menu, Some(0));
         s.input(10);
         s.input(2);
         s.input(5);
         assert!(s.confirm);
         s.input(6);
-        assert!(!s.confirm && !s.busy);
+        assert!(!s.confirm && !s.busy && s.menu.is_none());
         s.input(4);
         s.input(3);
         assert_eq!(s.index[0], 1);
